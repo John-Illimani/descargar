@@ -1,29 +1,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import os
-import signal
 import socket
 import threading
-import time
 import uuid
 from flask import Flask, jsonify, render_template, request
 import yt_dlp
 
 app = Flask(__name__)
-
-# Guarda directo en la carpeta Descargas del celular si existe, o en ./descargas
-RUTA_ANDROID = Path("/storage/emulated/0/Download/MediaGlass")
-CARPETA_DESCARGAS = RUTA_ANDROID if Path("/storage/emulated/0/Download").exists() else Path("descargas")
+CARPETA_DESCARGAS = Path("descargas")
 
 executor = ThreadPoolExecutor(max_workers=5)
 tareas: dict[str, dict] = {}
-cancelados: set[str] = set()
 tareas_lock = threading.Lock()
-
-
-class DescargaCanceladaError(Exception):
-    pass
-
 
 OPCIONES_FORMATO = {
     "mp4_1080": {
@@ -83,11 +71,6 @@ def formatear_duracion(segundos: int | float | None) -> str:
     return f"{minutos}:{segs:02d}"
 
 
-def esta_cancelada(task_id: str) -> bool:
-    with tareas_lock:
-        return task_id in cancelados
-
-
 def actualizar_tarea(task_id: str, **campos) -> None:
     with tareas_lock:
         if task_id in tareas:
@@ -95,18 +78,12 @@ def actualizar_tarea(task_id: str, **campos) -> None:
 
 
 def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict | None = None) -> None:
-    if esta_cancelada(task_id):
-        actualizar_tarea(task_id, estado="cancelado", detalle="Descarga cancelada")
-        return
-
     destino = CARPETA_DESCARGAS
     destino.mkdir(parents=True, exist_ok=True)
+
     cfg = OPCIONES_FORMATO.get(opcion_key, OPCIONES_FORMATO["mp4_720"])
 
     def hook_progreso(d: dict) -> None:
-        if esta_cancelada(task_id):
-            raise DescargaCanceladaError("Cancelado por el usuario")
-
         estado = d.get("status")
         if estado == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
@@ -125,7 +102,7 @@ def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict 
                 task_id,
                 estado="procesando",
                 porcentaje=99.5,
-                detalle=f"Procesando ({cfg['etiqueta']})...",
+                detalle=f"Uniendo / convirtiendo ({cfg['etiqueta']})...",
             )
 
     opciones = {
@@ -143,6 +120,7 @@ def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict 
                 "Chrome/131.0.0.0 Safari/537.36"
             ),
         },
+        # "cookiesfrombrowser": ("chrome",),
     }
 
     if cfg["merge"]:
@@ -159,16 +137,11 @@ def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict 
             actualizar_tarea(task_id, estado="analizando", detalle="Leyendo video...")
             with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True}) as ydl_info:
                 info = ydl_info.extract_info(url, download=False)
-                if esta_cancelada(task_id):
-                    raise DescargaCanceladaError("Cancelado por el usuario")
                 titulo = (info.get("title") or "Video sin título") if info else "Video"
                 miniatura = (info.get("thumbnail") or "") if info else ""
                 if not miniatura and info and info.get("thumbnails"):
                     miniatura = info["thumbnails"][-1].get("url", "")
                 duracion = formatear_duracion(info.get("duration") if info else None)
-
-        if esta_cancelada(task_id):
-            raise DescargaCanceladaError("Cancelado por el usuario")
 
         actualizar_tarea(
             task_id,
@@ -182,31 +155,24 @@ def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict 
         with yt_dlp.YoutubeDL(opciones) as ydl:
             ydl.download([url])
 
-        if esta_cancelada(task_id):
-            raise DescargaCanceladaError("Cancelado por el usuario")
-
         actualizar_tarea(
             task_id,
             estado="completado",
             porcentaje=100,
-            detalle=f"Guardado ({cfg['etiqueta']})",
-        )
-    except DescargaCanceladaError:
-        actualizar_tarea(
-            task_id,
-            estado="cancelado",
-            detalle="Descarga cancelada",
+            detalle=f"Listo ({cfg['etiqueta']}) en /descargas",
         )
     except yt_dlp.utils.DownloadError as e:
-        if esta_cancelada(task_id):
-            actualizar_tarea(task_id, estado="cancelado", detalle="Descarga cancelada")
-        else:
-            actualizar_tarea(task_id, estado="error", detalle=f"Error: {str(e)[:110]}")
+        actualizar_tarea(
+            task_id,
+            estado="error",
+            detalle=f"Error: {str(e)[:120]}",
+        )
     except Exception as e:
-        if esta_cancelada(task_id):
-            actualizar_tarea(task_id, estado="cancelado", detalle="Descarga cancelada")
-        else:
-            actualizar_tarea(task_id, estado="error", detalle=f"Error inesperado: {str(e)[:110]}")
+        actualizar_tarea(
+            task_id,
+            estado="error",
+            detalle=f"Error inesperado: {str(e)[:120]}",
+        )
 
 
 @app.route("/")
@@ -276,9 +242,9 @@ def api_analizar():
                 }
             )
     except yt_dlp.utils.DownloadError as e:
-        return jsonify({"ok": False, "error": f"No se pudo analizar el video: {str(e)[:120]}"}), 400
+        return jsonify({"ok": False, "error": f"No se pudo analizar el video: {str(e)[:130]}"}), 400
     except Exception as e:
-        return jsonify({"ok": False, "error": f"Error al analizar: {str(e)[:120]}"}), 500
+        return jsonify({"ok": False, "error": f"Error al analizar: {str(e)[:130]}"}), 500
 
 
 @app.route("/api/descargar", methods=["POST"])
@@ -313,16 +279,6 @@ def api_descargar():
     return jsonify({"ok": True, "id": task_id})
 
 
-@app.route("/api/cancelar/<task_id>", methods=["POST"])
-def api_cancelar(task_id: str):
-    with tareas_lock:
-        cancelados.add(task_id)
-        if task_id in tareas and tareas[task_id]["estado"] not in {"completado", "error"}:
-            tareas[task_id]["estado"] = "cancelado"
-            tareas[task_id]["detalle"] = "Cancelando descarga..."
-    return jsonify({"ok": True})
-
-
 @app.route("/api/estado", methods=["GET"])
 def api_estado():
     with tareas_lock:
@@ -334,22 +290,10 @@ def api_estado():
 def api_limpiar():
     with tareas_lock:
         activas = {
-            k: v
-            for k, v in tareas.items()
-            if v["estado"] not in {"completado", "error", "cancelado"}
+            k: v for k, v in tareas.items() if v["estado"] not in {"completado", "error"}
         }
         tareas.clear()
         tareas.update(activas)
-    return jsonify({"ok": True})
-
-
-@app.route("/api/apagar", methods=["POST"])
-def api_apagar():
-    def _matar_proceso():
-        time.sleep(0.4)
-        os.kill(os.getpid(), signal.SIGTERM)
-
-    threading.Thread(target=_matar_proceso, daemon=True).start()
     return jsonify({"ok": True})
 
 
@@ -363,7 +307,8 @@ def obtener_ip_local() -> str:
 
 
 if __name__ == "__main__":
+    ip_local = obtener_ip_local()
     puerto = 5000
-    print(f"Local celular: http://127.0.0.1:{puerto}")
-    print(f"Red Wi-Fi:     http://{obtener_ip_local()}:{puerto}")
+    print(f"PC:      http://127.0.0.1:{puerto}")
+    print(f"Celular: http://{ip_local}:{puerto}")
     app.run(host="0.0.0.0", port=puerto, debug=False)
