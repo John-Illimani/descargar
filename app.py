@@ -10,8 +10,8 @@ import yt_dlp
 
 app = Flask(__name__)
 
-RUTA_GALERIA = Path("/storage/emulated/0/Movies/MediaGlass")
-CARPETA_DESCARGAS = RUTA_GALERIA if Path("/storage/emulated/0/Movies").exists() else Path("descargas")
+RUTA_PAGINA = Path("/storage/emulated/0/pagina")
+CARPETA_DESCARGAS = RUTA_PAGINA if Path("/storage/emulated/0").exists() else Path("pagina")
 
 executor = ThreadPoolExecutor(max_workers=5)
 tareas: dict[str, dict] = {}
@@ -131,7 +131,6 @@ def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict 
                 "Chrome/131.0.0.0 Safari/537.36"
             ),
         },
-        # "cookiesfrombrowser": ("chrome",),
     }
 
     if cfg["merge"]:
@@ -172,7 +171,7 @@ def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict 
             task_id,
             estado="completado",
             porcentaje=100,
-            detalle=f"Listo ({cfg['etiqueta']}) en Galería / Movies",
+            detalle=f"Listo ({cfg['etiqueta']}) en /pagina",
         )
     except yt_dlp.utils.DownloadError as e:
         actualizar_tarea(
