@@ -10,7 +10,7 @@ import yt_dlp
 
 app = Flask(__name__)
 
-RUTA_PAGINA = Path("/storage/emulated/0/pagina")
+RUTA_PAGINA = Path("/storage/emulated/0/Download")
 CARPETA_DESCARGAS = RUTA_PAGINA if Path("/storage/emulated/0").exists() else Path("pagina")
 
 executor = ThreadPoolExecutor(max_workers=5)
