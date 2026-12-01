@@ -1,13 +1,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import shutil
 import socket
+import subprocess
 import threading
 import uuid
 from flask import Flask, jsonify, render_template, request
 import yt_dlp
 
 app = Flask(__name__)
-CARPETA_DESCARGAS = Path("descargas")
+
+RUTA_GALERIA = Path("/storage/emulated/0/Movies/MediaGlass")
+CARPETA_DESCARGAS = RUTA_GALERIA if Path("/storage/emulated/0/Movies").exists() else Path("descargas")
 
 executor = ThreadPoolExecutor(max_workers=5)
 tareas: dict[str, dict] = {}
@@ -75,6 +79,13 @@ def actualizar_tarea(task_id: str, **campos) -> None:
     with tareas_lock:
         if task_id in tareas:
             tareas[task_id].update(campos)
+
+
+def escanear_galeria(destino: Path) -> None:
+    if shutil.which("termux-media-scan"):
+        for archivo in destino.iterdir():
+            if archivo.is_file() and archivo.suffix.lower() in {".mp4", ".webm", ".mkv", ".mp3", ".m4a"}:
+                subprocess.run(["termux-media-scan", str(archivo)], check=False)
 
 
 def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict | None = None) -> None:
@@ -155,11 +166,13 @@ def proceso_descarga(task_id: str, url: str, opcion_key: str, meta_previa: dict 
         with yt_dlp.YoutubeDL(opciones) as ydl:
             ydl.download([url])
 
+        escanear_galeria(destino)
+
         actualizar_tarea(
             task_id,
             estado="completado",
             porcentaje=100,
-            detalle=f"Listo ({cfg['etiqueta']}) en /descargas",
+            detalle=f"Listo ({cfg['etiqueta']}) en Galería / Movies",
         )
     except yt_dlp.utils.DownloadError as e:
         actualizar_tarea(
